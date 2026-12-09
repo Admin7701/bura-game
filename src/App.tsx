@@ -5,6 +5,7 @@ type Message = { id: string; name: string; text: string; system?: boolean; time:
 type Card = { id: string; suit: string; rank: string; points: number };
 type GameState = {
   status: 'playing' | 'finished' | 'paused';
+  viewerId: string;
   players: { id: string; name: string; score: number }[];
   hand: Card[];
   opponentCards: number;
@@ -95,8 +96,7 @@ export default function App() {
     catch { alert(link); }
   };
 
-  const myPlayerId = game?.players.find(player => player.name === name)?.id;
-  const opponent = game?.players.find(player => player.id !== myPlayerId);
+  const opponent = game?.players.find(player => player.id !== game.viewerId);
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><span className="brand-mark">B</span><div><b>BURA</b><small>КАРТОЧНАЯ ИГРА</small></div></div><div className="status"><i className={connection === 'Онлайн' ? 'dot online' : 'dot'} />{connection}</div></header>
