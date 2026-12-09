@@ -75,8 +75,9 @@ export default function App() {
       return;
     }
     const selectedCards = game?.hand.filter(item => selected.includes(item.id)) || [];
-    if (selectedCards.length && selectedCards[0].suit !== card.suit) {
-      setGameError('За один ход можно выбрать карты только одной масти.');
+    // The opening play must be one suit. A response may combine trump and other suits.
+    if (!game?.pendingCount && selectedCards.length && selectedCards[0].suit !== card.suit) {
+      setGameError('Бірінші жүрісте бір ғана масть таңдаңыз. Жауапта козырьмен араластыруға болады.');
       return;
     }
     const max = game?.pendingCount || Math.min(5, game?.opponentCards || 0);
@@ -117,7 +118,7 @@ export default function App() {
         <div className="hand-title">ВАШИ КАРТЫ <span>{game.hand.length} карт</span></div>
         <div className="hand">{game.hand.map(card => <button key={card.id} disabled={!game.myTurn || game.status !== 'playing'} onClick={() => toggleCard(card)} className={'playing-card ' + ('♥♦'.includes(card.suit) ? 'red' : '') + (selected.includes(card.id) ? ' chosen' : '')}><b>{card.rank}</b><span>{card.suit}</span><small>{card.rank}<br/>{card.suit}</small></button>)}</div>
         <button className="primary play-button" onClick={playCards} disabled={!game.myTurn || game.status !== 'playing' || selected.length === 0 || (game.pendingCount > 0 && selected.length !== game.pendingCount)}>{game.pendingCount ? 'ОТВЕТИТЬ КАРТАМИ' : 'СЫГРАТЬ КАРТЫ'}</button>
-        <p className="demo-note">{game.pendingCount ? 'Выберите столько же карт, сколько выложил соперник.' : 'Выбирайте одну или несколько карт одной масти.'} После каждого раунда карты добираются до пяти.</p>
+        <p className="demo-note">{game.pendingCount ? 'Жауапта дәл сондай санды картаны таңдаңыз. Козырь мен басқа мастьтарды араластыруға болады.' : 'Бірінші жүрісте бір мастьтағы карталарды таңдаңыз.'} После каждого раунда карты добираются до пяти.</p>
       </>}
       {gameError && <p className="game-error">{gameError}</p>}
     </section>
