@@ -101,7 +101,9 @@ export function publicGameState(game, viewerId) {
     trumpCard: game.trumpCard,
     turn: game.turn,
     myTurn: game.turn === viewerId,
-    pendingCount: game.pending?.cards.length || 0,\n    pendingCards: game.pending?.cards || [],\n    pendingPlayerName: game.pending ? game.players.find(player => player.id === game.pending.playerId)?.name || 'Игрок' : '',
+    pendingCount: game.pending?.cards.length || 0,
+    pendingCards: game.pending?.cards || [],
+    pendingPlayerName: game.pending ? game.players.find(player => player.id === game.pending.playerId)?.name || 'Игрок' : '',
     lastResult: game.lastResult,
     winner: game.winner
   };
