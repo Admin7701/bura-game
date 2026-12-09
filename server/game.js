@@ -17,21 +17,13 @@ export function createGame(players) {
     id: suit + rank, suit, rank, points: POINTS[rank]
   }))));
   const hands = {};
-  players.forEach((player, index) => {
-    hands[player.id] = deck.splice(0, 5);
-  });
+  players.forEach(player => { hands[player.id] = deck.splice(0, 5); });
   const trumpCard = deck[0];
   return {
     status: 'playing',
     players: players.map(player => ({ id: player.id, name: player.name, score: 0 })),
-    hands,
-    deck,
-    trump: trumpCard.suit,
-    trumpCard,
-    turn: players[0].id,
-    pending: null,
-    lastResult: null,
-    winner: null
+    hands, deck, trump: trumpCard.suit, trumpCard,
+    turn: players[0].id, pending: null, lastResult: null, winner: null
   };
 }
 
@@ -47,21 +39,15 @@ function resolveRound(game, first, second) {
   const secondBest = Math.max(...second.cards.map(card => cardPower(card, leadSuit, game.trump)));
   const winnerId = secondBest > firstBest ? second.playerId : first.playerId;
   const points = [...first.cards, ...second.cards].reduce((sum, card) => sum + card.points, 0);
-  const winner = game.players.find(player => player.id === winnerId);
-  winner.score += points;
+  game.players.find(player => player.id === winnerId).score += points;
   const loserId = winnerId === first.playerId ? second.playerId : first.playerId;
-
   for (const playerId of [winnerId, loserId]) {
-    while (game.hands[playerId].length < 5 && game.deck.length) {
-      game.hands[playerId].push(game.deck.shift());
-    }
+    while (game.hands[playerId].length < 5 && game.deck.length) game.hands[playerId].push(game.deck.shift());
   }
   game.lastResult = { winnerId, winnerName: game.players.find(p => p.id === winnerId).name, points, cards: [...first.cards, ...second.cards] };
   game.pending = null;
   game.turn = winnerId;
-
-  const noCards = game.deck.length === 0 && game.players.some(player => game.hands[player.id].length === 0);
-  if (noCards) {
+  if (game.deck.length === 0 && game.players.some(player => game.hands[player.id].length === 0)) {
     game.status = 'finished';
     game.winner = [...game.players].sort((a, b) => b.score - a.score)[0].id;
   }
@@ -71,45 +57,44 @@ export function playCards(game, playerId, cardIds) {
   if (game.status !== 'playing') throw new Error('Игра уже завершена');
   if (game.turn !== playerId) throw new Error('Сейчас не ваш ход');
   if (!Array.isArray(cardIds) || cardIds.length < 1 || cardIds.length > 5) throw new Error('Выберите от 1 до 5 карт');
+  if (new Set(cardIds).size !== cardIds.length) throw new Error('Повторяющиеся карты выбрать нельзя');
   const hand = game.hands[playerId] || [];
   const cards = cardIds.map(id => hand.find(card => card.id === id));
   if (cards.some(card => !card)) throw new Error('Выбрана неверная карта');
-  if (!cards.every(card => card.suit === cards[0].suit)) throw new Error('Можно сбрасывать только карты одной масти');
-  if (game.pending && game.pending.cards.length !== cards.length) throw new Error('Нужно ответить таким же количеством карт');
+  // First player leads one suit; responder may mix suits, including trump cards.
+  if (!game.pending && !cards.every(card => card.suit === cards[0].suit)) {
+    throw new Error('Первым ходом можно сбрасывать карты только одной масти');
+  }
+  if (game.pending && game.pending.cards.length !== cards.length) {
+    throw new Error('Нужно ответить таким же количеством карт');
+  }
   if (!game.pending) {
     const opponent = game.players.find(player => player.id !== playerId);
-    if (opponent && cards.length > (game.hands[opponent.id]?.length || 0)) throw new Error('У соперника недостаточно карт для ответа');
+    if (opponent && cards.length > (game.hands[opponent.id]?.length || 0)) {
+      throw new Error('У соперника недостаточно карт для ответа');
+    }
   }
-
   game.hands[playerId] = hand.filter(card => !cardIds.includes(card.id));
   if (!game.pending) {
     game.pending = { playerId, cards };
     game.turn = game.players.find(player => player.id !== playerId).id;
     return;
   }
-
-  const first = game.pending;
-  const second = { playerId, cards };
-  resolveRound(game, first, second);
+  resolveRound(game, game.pending, { playerId, cards });
 }
 
 export function publicGameState(game, viewerId) {
   if (!game) return null;
+  const opponent = game.players.find(player => player.id !== viewerId);
   return {
-    status: game.status,
-    viewerId,
-    players: game.players,
+    status: game.status, viewerId, players: game.players,
     hand: game.hands[viewerId] || [],
-    opponentCards: game.players.find(player => player.id !== viewerId) ? game.hands[game.players.find(player => player.id !== viewerId).id].length : 0,
-    deckCount: game.deck.length,
-    trump: game.trump,
-    trumpCard: game.trumpCard,
-    turn: game.turn,
-    myTurn: game.turn === viewerId,
+    opponentCards: opponent ? game.hands[opponent.id].length : 0,
+    deckCount: game.deck.length, trump: game.trump, trumpCard: game.trumpCard,
+    turn: game.turn, myTurn: game.turn === viewerId,
     pendingCount: game.pending?.cards.length || 0,
     pendingCards: game.pending?.cards || [],
     pendingPlayerName: game.pending ? game.players.find(player => player.id === game.pending.playerId)?.name || 'Игрок' : '',
-    lastResult: game.lastResult,
-    winner: game.winner
+    lastResult: game.lastResult, winner: game.winner
   };
 }
