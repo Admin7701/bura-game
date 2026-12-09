@@ -60,7 +60,7 @@ function resolveRound(game, first, second) {
   game.pending = null;
   game.turn = winnerId;
 
-  const noCards = game.deck.length === 0 && game.players.every(player => game.hands[player.id].length === 0);
+  const noCards = game.deck.length === 0 && game.players.some(player => game.hands[player.id].length === 0);
   if (noCards) {
     game.status = 'finished';
     game.winner = [...game.players].sort((a, b) => b.score - a.score)[0].id;
@@ -76,6 +76,10 @@ export function playCards(game, playerId, cardIds) {
   if (cards.some(card => !card)) throw new Error('Выбрана неверная карта');
   if (!cards.every(card => card.suit === cards[0].suit)) throw new Error('Можно сбрасывать только карты одной масти');
   if (game.pending && game.pending.cards.length !== cards.length) throw new Error('Нужно ответить таким же количеством карт');
+  if (!game.pending) {
+    const opponent = game.players.find(player => player.id !== playerId);
+    if (opponent && cards.length > (game.hands[opponent.id]?.length || 0)) throw new Error('У соперника недостаточно карт для ответа');
+  }
 
   game.hands[playerId] = hand.filter(card => !cardIds.includes(card.id));
   if (!game.pending) {
