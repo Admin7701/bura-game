@@ -3,7 +3,7 @@ import { io, Socket } from 'socket.io-client';
 
 type Message = { id: string; name: string; text: string; system?: boolean; time: string };
 type Card = { id: string; suit: string; rank: string; points: number };
-type User = { id: number; nickname: string; chips: string | number; created_at?: string };
+type User = { id: number | string; nickname: string; chips: string | number; created_at?: string };
 type StatsRow = {
   nickname: string; games_played: string | number;
   win_20: string | number; loss_20: string | number;
@@ -183,7 +183,7 @@ export default function App() {
       const data = await api('/api/admin/chips', adminToken, {
         nickname: adminNickname, delta: Number(adminDelta), reason: adminReason
       });
-      if (user && data.user.id === user.id) setUser(data.user);
+      if (user && String(data.user.id) === String(user.id)) setUser(data.user);
       await refreshStats();
       setAdminError('Фишка балансы жаңартылды.');
     } catch (error) { setAdminError(error instanceof Error ? error.message : 'Қате болды'); }
