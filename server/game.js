@@ -97,6 +97,7 @@ export function publicGameState(game, viewerId) {
   if (!game) return null;
   return {
     status: game.status,
+    viewerId,
     players: game.players,
     hand: game.hands[viewerId] || [],
     opponentCards: game.players.find(player => player.id !== viewerId) ? game.hands[game.players.find(player => player.id !== viewerId).id].length : 0,
