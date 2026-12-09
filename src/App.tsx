@@ -94,7 +94,8 @@ export default function App() {
     catch { alert(link); }
   };
 
-  const opponent = game?.players.find(player => player.id !== game.players.find(p => p.name === name)?.id) || game?.players.find(player => player.name !== name);
+  const myPlayerId = game?.players.find(player => player.name === name)?.id;
+  const opponent = game?.players.find(player => player.id !== myPlayerId);
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><span className="brand-mark">B</span><div><b>BURA</b><small>КАРТОЧНАЯ ИГРА</small></div></div><div className="status"><i className={connection === 'Онлайн' ? 'dot online' : 'dot'} />{connection}</div></header>
