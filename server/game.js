@@ -12,7 +12,7 @@ const shuffle = (items) => {
   return deck;
 };
 
-export function createGame(players) {
+export function createGame(players, stake = 20) {
   const deck = shuffle(SUITS.flatMap(suit => RANKS.map(rank => ({
     id: suit + rank, suit, rank, points: POINTS[rank]
   }))));
@@ -21,7 +21,9 @@ export function createGame(players) {
   const trumpCard = deck[0];
   return {
     status: 'playing',
-    players: players.map(player => ({ id: player.id, name: player.name, score: 0 })),
+    stake,
+    accounted: false,
+    players: players.map(player => ({ id: player.id, name: player.name, accountId: player.accountId, score: 0 })),
     hands, deck, trump: trumpCard.suit, trumpCard,
     turn: players[0].id, pending: null, lastResult: null, winner: null
   };
@@ -87,7 +89,7 @@ export function publicGameState(game, viewerId) {
   if (!game) return null;
   const opponent = game.players.find(player => player.id !== viewerId);
   return {
-    status: game.status, viewerId, players: game.players,
+    status: game.status, viewerId, stake: game.stake, players: game.players.map(({ id, name, score }) => ({ id, name, score })),
     hand: game.hands[viewerId] || [],
     opponentCards: opponent ? game.hands[opponent.id].length : 0,
     deckCount: game.deck.length, trump: game.trump, trumpCard: game.trumpCard,
