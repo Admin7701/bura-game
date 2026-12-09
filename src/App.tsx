@@ -69,20 +69,21 @@ export default function App() {
   };
   const toggleCard = (card: Card) => {
     setGameError('');
-    setSelected(current => {
-      if (current.includes(card.id)) return current.filter(id => id !== card.id);
-      const selectedCards = game?.hand.filter(item => current.includes(item.id)) || [];
-      if (selectedCards.length && selectedCards[0].suit !== card.suit) {
-        setGameError('За один ход можно выбрать карты только одной масти.');
-        return current;
-      }
-      const max = game?.pendingCount || 5;
-      if (current.length >= max) {
-        setGameError('Выбрано максимальное количество карт для этого хода.');
-        return current;
-      }
-      return [...current, card.id];
-    });
+    if (selected.includes(card.id)) {
+      setSelected(selected.filter(id => id !== card.id));
+      return;
+    }
+    const selectedCards = game?.hand.filter(item => selected.includes(item.id)) || [];
+    if (selectedCards.length && selectedCards[0].suit !== card.suit) {
+      setGameError('За один ход можно выбрать карты только одной масти.');
+      return;
+    }
+    const max = game?.pendingCount || Math.min(5, game?.opponentCards || 0);
+    if (selected.length >= max) {
+      setGameError('Выбрано максимальное количество карт для этого хода.');
+      return;
+    }
+    setSelected([...selected, card.id]);
   };
   const playCards = () => {
     if (!game || !selected.length) return;
