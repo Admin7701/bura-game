@@ -1,7 +1,7 @@
 const SUITS = ['♠', '♥', '♦', '♣'];
-const RANKS = ['A', '10', 'K', 'Q', 'J', '9', '8', '7'];
-const STRENGTH = { '7': 1, '8': 2, '9': 3, J: 4, Q: 5, K: 6, '10': 7, A: 8 };
-const POINTS = { A: 11, '10': 10, K: 4, Q: 3, J: 2, '9': 0, '8': 0, '7': 0 };
+const RANKS = ['A', '10', 'K', 'Q', 'J', '9', '8', '7', '6'];
+const STRENGTH = { '6': 0, '7': 1, '8': 2, '9': 3, J: 4, Q: 5, K: 6, '10': 7, A: 8 };
+const POINTS = { A: 11, '10': 10, K: 4, Q: 3, J: 2, '9': 0, '8': 0, '7': 0, '6': 0 };
 
 const shuffle = (items) => {
   const deck = [...items];
