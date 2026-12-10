@@ -224,6 +224,7 @@ app.get('/api/admin/summary', auth('admin'), async (_req, res) => {
 
 const roomHistory = new Map();
 const roomGames = new Map();
+const roomTeamChoices = new Map();
 const MAX_MESSAGES = 100;
 const allowedOrigins = process.env.CLIENT_ORIGIN?.split(',').map(value => value.trim()).filter(Boolean) || [];
 const io = new Server(httpServer, {
@@ -249,6 +250,14 @@ function roomPlayers(roomId) {
     return socket ? { id, name: socket.data.user.nickname, accountId: socket.data.user.playerId } : null;
   }).filter(Boolean);
 }
+function sendRoomPlayers(roomId) {
+  const players = roomPlayers(roomId);
+  io.to(roomId).emit('room:players', {
+    count: players.length,
+    players: players.map(({ id, name }) => ({ id, name })),
+    teamChoices: Object.fromEntries(roomTeamChoices.get(roomId) || [])
+  });
+}
 function sendGameState(roomId) {
   const game = roomGames.get(roomId);
   if (!game) return;
@@ -259,32 +268,48 @@ function sendGameState(roomId) {
 }
 async function settleGame(game) {
   if (game.accounted || !game.winner || !game.stake) return;
-  const winner = game.players.find(player => player.id === game.winner);
-  if (!winner?.accountId || game.players.some(player => !player.accountId)) return;
-  const losers = game.players.filter(player => player.id !== game.winner);
+  if (game.players.some(player => !player.accountId)) return;
+  if (!TIERS.includes(game.stake)) throw new Error('Invalid chip tier');
   const winColumn = 'win_' + game.stake;
   const lossColumn = 'loss_' + game.stake;
-  if (!TIERS.includes(game.stake)) throw new Error('Invalid chip tier');
-  const losses = losers.map(player => ({ player, gross: Math.max(0, winner.score - player.score) * game.stake }));
-  const totalGross = losses.reduce((sum, item) => sum + item.gross, 0);
+  let winners;
+  let losers;
+  let totalGross;
+  if (game.mode === 'teams') {
+    winners = game.players.filter(player => game.teamByPlayer[player.id] === game.winningTeam);
+    losers = game.players.filter(player => game.teamByPlayer[player.id] !== game.winningTeam);
+    totalGross = Math.max(0, game.teamScores[game.winningTeam] - game.teamScores[1 - game.winningTeam]) * game.stake;
+  } else {
+    const winner = game.players.find(player => player.id === game.winner);
+    winners = [winner];
+    losers = game.players.filter(player => player.id !== game.winner);
+    totalGross = losers.reduce((sum, player) => sum + Math.max(0, winner.score - player.score) * game.stake, 0);
+  }
   const commission = Math.floor(totalGross * 0.07);
   const winnerNet = totalGross - commission;
   const client = await pool.connect();
+  const share = (amount, count, index) => Math.floor(amount / count) + (index < amount % count ? 1 : 0);
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE player_balances SET chips = chips + $1 WHERE player_id = $2', [winnerNet, winner.accountId]);
-    await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${winColumn} = ${winColumn} + $1 WHERE player_id = $2`, [winnerNet, winner.accountId]);
-    for (const item of losses) {
-      if (item.gross > 0) {
-        await client.query('UPDATE player_balances SET chips = chips - $1 WHERE player_id = $2', [item.gross, item.player.accountId]);
-        await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${lossColumn} = ${lossColumn} + $1 WHERE player_id = $2`, [item.gross, item.player.accountId]);
-        await recordLedger(client, item.player.accountId, -item.gross, 'game_loss', `BURA: ${game.stake} фишка/ұпай, айырма ${winner.score - item.player.score}`);
+    for (let i = 0; i < winners.length; i++) {
+      const player = winners[i];
+      const amount = share(winnerNet, winners.length, i);
+      await client.query('UPDATE player_balances SET chips = chips + $1 WHERE player_id = $2', [amount, player.accountId]);
+      await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${winColumn} = ${winColumn} + $1 WHERE player_id = $2`, [amount, player.accountId]);
+      await recordLedger(client, player.accountId, amount, 'game_win', `BURA: ${game.stake} фишка, жеңімпаз командасының үлесі`);
+    }
+    for (let i = 0; i < losers.length; i++) {
+      const player = losers[i];
+      const amount = share(totalGross, losers.length, i);
+      if (amount > 0) {
+        await client.query('UPDATE player_balances SET chips = chips - $1 WHERE player_id = $2', [amount, player.accountId]);
+        await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${lossColumn} = ${lossColumn} + $1 WHERE player_id = $2`, [amount, player.accountId]);
+        await recordLedger(client, player.accountId, -amount, 'game_loss', `BURA: ${game.stake} фишка, жеңілген ойын`);
       } else {
-        await client.query('UPDATE player_stats SET games_played = games_played + 1 WHERE player_id = $1', [item.player.accountId]);
+        await client.query('UPDATE player_stats SET games_played = games_played + 1 WHERE player_id = $1', [player.accountId]);
       }
     }
     await client.query('UPDATE admin_wallet SET chips = chips + $1 WHERE id = 1', [commission]);
-    await recordLedger(client, winner.accountId, winnerNet, 'game_win', `BURA: ${game.stake} фишка/ұпай, жалпы түсім ${totalGross}`);
     await client.query('COMMIT');
     game.accounted = true;
   } catch (error) {
@@ -299,7 +324,12 @@ io.on('connection', (socket) => {
   socket.on('room:join', ({ room } = {}) => {
     const roomId = clean(room || 'BURA-1', 24).toUpperCase();
     if (!roomId) return;
-    for (const joined of socket.rooms) if (joined !== socket.id) socket.leave(joined);
+    for (const joined of socket.rooms) if (joined !== socket.id) {
+      const oldChoices = roomTeamChoices.get(joined);
+      if (oldChoices) { oldChoices.delete(socket.id); if (!oldChoices.size) roomTeamChoices.delete(joined); }
+      socket.leave(joined);
+      sendRoomPlayers(joined);
+    }
     const existingGame = roomGames.get(roomId);
     if (existingGame?.status === 'playing' && !existingGame.players.some(player => player.id === socket.id)) {
       socket.emit('game:error', 'Ойын басталып кетті. Келесі ойынға қосылыңыз.');
@@ -315,7 +345,7 @@ io.on('connection', (socket) => {
     socket.data.playerName = socket.data.user.nickname;
     if (!roomHistory.has(roomId)) roomHistory.set(roomId, []);
     socket.emit('chat:history', roomHistory.get(roomId));
-    io.to(roomId).emit('room:players', { count: io.sockets.adapter.rooms.get(roomId)?.size || 0 });
+    sendRoomPlayers(roomId);
     socket.to(roomId).emit('chat:message', {
       id: crypto.randomUUID(), name: 'BURA', text: socket.data.playerName + ' бөлмеге қосылды',
       system: true, time: new Date().toISOString()
@@ -323,7 +353,20 @@ io.on('connection', (socket) => {
     sendGameState(roomId);
   });
 
-  socket.on('game:start', ({ stake } = {}) => {
+  socket.on('team:choose', ({ partnerId } = {}) => {
+    const roomId = socket.data.roomId;
+    if (!roomId) return;
+    const players = roomPlayers(roomId);
+    if (players.length !== 4) { socket.emit('game:error', 'Командалас таңдау үшін бөлмеде 4 ойыншы болуы керек.'); return; }
+    if (!players.some(player => player.id === socket.id) || !players.some(player => player.id === partnerId) || partnerId === socket.id) {
+      socket.emit('game:error', 'Өзіңізді емес, бөлмедегі басқа ойыншыны таңдаңыз.'); return;
+    }
+    if (!roomTeamChoices.has(roomId)) roomTeamChoices.set(roomId, new Map());
+    roomTeamChoices.get(roomId).set(socket.id, partnerId);
+    sendRoomPlayers(roomId);
+  });
+
+  socket.on('game:start', ({ stake, mode = 'solo' } = {}) => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
     const players = roomPlayers(roomId);
@@ -331,16 +374,32 @@ io.on('connection', (socket) => {
       socket.emit('game:error', 'Ойынды бастау үшін 2–4 ойыншы керек.');
       return;
     }
+    if (!['solo', 'teams'].includes(mode)) { socket.emit('game:error', 'Ойын режимін таңдаңыз.'); return; }
+    let teams = [];
+    if (mode === 'teams') {
+      if (players.length !== 4) { socket.emit('game:error', '2×2 командалық ойынға дәл 4 ойыншы керек.'); return; }
+      const choices = roomTeamChoices.get(roomId) || new Map();
+      const unmatched = new Set(players.map(player => player.id));
+      while (unmatched.size) {
+        const playerId = unmatched.values().next().value;
+        const partnerId = choices.get(playerId);
+        if (!partnerId || choices.get(partnerId) !== playerId || !unmatched.has(partnerId) || partnerId === playerId) {
+          socket.emit('game:error', 'Әр ойыншы серіктесін таңдауы керек. Командаластар бір-бірін өзара таңдасын.'); return;
+        }
+        teams.push([playerId, partnerId]);
+        unmatched.delete(playerId); unmatched.delete(partnerId);
+      }
+    }
     const selectedStake = Number(stake || 20);
     if (!TIERS.includes(selectedStake)) {
       socket.emit('game:error', 'Фишка деңгейін таңдаңыз.');
       return;
     }
-    const game = createGame(players, selectedStake);
+    let game;\n    try { game = createGame(players, selectedStake, mode, teams); } catch (error) { socket.emit('game:error', error.message); return; }
     roomGames.set(roomId, game);
     sendGameState(roomId);
     io.to(roomId).emit('chat:message', {
-      id: crypto.randomUUID(), name: 'BURA', text: `Ойын басталды. Бір ұпай құны: ${selectedStake} фишка.`,
+      id: crypto.randomUUID(), name: 'BURA', text: `Ойын басталды: ${mode === 'teams' ? '2×2 командалық режим' : 'жеке режим'}. Бір ұпай құны: ${selectedStake} фишка.`,
       system: true, time: new Date().toISOString()
     });
   });
@@ -383,7 +442,7 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     const roomId = socket.data.roomId;
     if (roomId) {
-      io.to(roomId).emit('room:players', { count: io.sockets.adapter.rooms.get(roomId)?.size || 0 });
+      const choices = roomTeamChoices.get(roomId);\n      if (choices) { choices.delete(socket.id); if (!choices.size) roomTeamChoices.delete(roomId); }\n      sendRoomPlayers(roomId);
       const game = roomGames.get(roomId);
       if (game && game.status === 'playing') {
         game.status = 'paused';
