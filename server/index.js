@@ -260,25 +260,31 @@ function sendGameState(roomId) {
 async function settleGame(game) {
   if (game.accounted || !game.winner || !game.stake) return;
   const winner = game.players.find(player => player.id === game.winner);
-  const loser = game.players.find(player => player.id !== game.winner);
-  if (!winner?.accountId || !loser?.accountId) return;
-  const difference = Math.abs(game.players[0].score - game.players[1].score);
-  const gross = difference * game.stake;
-  const commission = Math.floor(gross * 0.07);
-  const winnerNet = gross - commission;
+  if (!winner?.accountId || game.players.some(player => !player.accountId)) return;
+  const losers = game.players.filter(player => player.id !== game.winner);
   const winColumn = 'win_' + game.stake;
   const lossColumn = 'loss_' + game.stake;
   if (!TIERS.includes(game.stake)) throw new Error('Invalid chip tier');
+  const losses = losers.map(player => ({ player, gross: Math.max(0, winner.score - player.score) * game.stake }));
+  const totalGross = losses.reduce((sum, item) => sum + item.gross, 0);
+  const commission = Math.floor(totalGross * 0.07);
+  const winnerNet = totalGross - commission;
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     await client.query('UPDATE player_balances SET chips = chips + $1 WHERE player_id = $2', [winnerNet, winner.accountId]);
-    await client.query('UPDATE player_balances SET chips = chips - $1 WHERE player_id = $2', [gross, loser.accountId]);
     await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${winColumn} = ${winColumn} + $1 WHERE player_id = $2`, [winnerNet, winner.accountId]);
-    await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${lossColumn} = ${lossColumn} + $1 WHERE player_id = $2`, [gross, loser.accountId]);
+    for (const item of losses) {
+      if (item.gross > 0) {
+        await client.query('UPDATE player_balances SET chips = chips - $1 WHERE player_id = $2', [item.gross, item.player.accountId]);
+        await client.query(`UPDATE player_stats SET games_played = games_played + 1, ${lossColumn} = ${lossColumn} + $1 WHERE player_id = $2`, [item.gross, item.player.accountId]);
+        await recordLedger(client, item.player.accountId, -item.gross, 'game_loss', `BURA: ${game.stake} фишка/ұпай, айырма ${winner.score - item.player.score}`);
+      } else {
+        await client.query('UPDATE player_stats SET games_played = games_played + 1 WHERE player_id = $1', [item.player.accountId]);
+      }
+    }
     await client.query('UPDATE admin_wallet SET chips = chips + $1 WHERE id = 1', [commission]);
-    await recordLedger(client, winner.accountId, winnerNet, 'game_win', `BURA: ${game.stake} фишка/ұпай, айырма ${difference}`);
-    await recordLedger(client, loser.accountId, -gross, 'game_loss', `BURA: ${game.stake} фишка/ұпай, айырма ${difference}`);
+    await recordLedger(client, winner.accountId, winnerNet, 'game_win', `BURA: ${game.stake} фишка/ұпай, жалпы түсім ${totalGross}`);
     await client.query('COMMIT');
     game.accounted = true;
   } catch (error) {
@@ -294,6 +300,16 @@ io.on('connection', (socket) => {
     const roomId = clean(room || 'BURA-1', 24).toUpperCase();
     if (!roomId) return;
     for (const joined of socket.rooms) if (joined !== socket.id) socket.leave(joined);
+    const existingGame = roomGames.get(roomId);
+    if (existingGame?.status === 'playing' && !existingGame.players.some(player => player.id === socket.id)) {
+      socket.emit('game:error', 'Ойын басталып кетті. Келесі ойынға қосылыңыз.');
+      return;
+    }
+    const currentCount = io.sockets.adapter.rooms.get(roomId)?.size || 0;
+    if (currentCount >= 4) {
+      socket.emit('game:error', 'Бөлмеде ең көбі 4 ойыншы бола алады.');
+      return;
+    }
     socket.join(roomId);
     socket.data.roomId = roomId;
     socket.data.playerName = socket.data.user.nickname;
@@ -311,8 +327,8 @@ io.on('connection', (socket) => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
     const players = roomPlayers(roomId);
-    if (players.length !== 2) {
-      socket.emit('game:error', 'Ойынды бастау үшін дәл екі ойыншы керек.');
+    if (players.length < 2 || players.length > 4) {
+      socket.emit('game:error', 'Ойынды бастау үшін 2–4 ойыншы керек.');
       return;
     }
     const selectedStake = Number(stake || 20);
