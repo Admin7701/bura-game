@@ -396,7 +396,8 @@ io.on('connection', (socket) => {
       socket.emit('game:error', 'Фишка деңгейін таңдаңыз.');
       return;
     }
-    let game;\n    try { game = createGame(players, selectedStake, mode, teams); } catch (error) { socket.emit('game:error', error.message); return; }
+    let game;
+    try { game = createGame(players, selectedStake, mode, teams); } catch (error) { socket.emit('game:error', error.message); return; }
     roomGames.set(roomId, game);
     roomTeamChoices.delete(roomId);
     sendRoomPlayers(roomId);
