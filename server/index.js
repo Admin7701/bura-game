@@ -397,6 +397,8 @@ io.on('connection', (socket) => {
     }
     let game;\n    try { game = createGame(players, selectedStake, mode, teams); } catch (error) { socket.emit('game:error', error.message); return; }
     roomGames.set(roomId, game);
+    roomTeamChoices.delete(roomId);
+    sendRoomPlayers(roomId);
     sendGameState(roomId);
     io.to(roomId).emit('chat:message', {
       id: crypto.randomUUID(), name: 'BURA', text: `Ойын басталды: ${mode === 'teams' ? '2×2 командалық режим' : 'жеке режим'}. Бір ұпай құны: ${selectedStake} фишка.`,
