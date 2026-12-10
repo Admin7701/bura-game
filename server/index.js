@@ -370,6 +370,7 @@ io.on('connection', (socket) => {
     const roomId = socket.data.roomId;
     if (!roomId) return;
     const players = roomPlayers(roomId);
+    if (roomGames.get(roomId)?.status === 'playing') { socket.emit('game:error', 'Ойын жүріп жатыр. Аяқталған соң жаңа ойынды бастаңыз.'); return; }
     if (players.length < 2 || players.length > 4) {
       socket.emit('game:error', 'Ойынды бастау үшін 2–4 ойыншы керек.');
       return;
