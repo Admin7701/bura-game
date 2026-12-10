@@ -16,6 +16,10 @@ type GameState = {
   status: 'playing' | 'finished' | 'paused';
   viewerId: string;
   stake: number;
+  mode: 'solo' | 'teams';
+  teams: { id: number; players: string[]; score: number }[];
+  myTeam: number | null;
+  winningTeam: number | null;
   players: { id: string; name: string; score: number }[];
   hand: Card[];
   opponentCards: number;
@@ -65,6 +69,10 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [players, setPlayers] = useState(1);
+  const [roomMembers, setRoomMembers] = useState<{ id: string; name: string }[]>([]);
+  const [teamChoices, setTeamChoices] = useState<Record<string, string>>({});
+  const [partnerChoice, setPartnerChoice] = useState('');
+  const [gameMode, setGameMode] = useState<'solo' | 'teams'>('solo');
   const [game, setGame] = useState<GameState | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [gameError, setGameError] = useState('');
@@ -111,7 +119,7 @@ export default function App() {
     socket.on('disconnect', () => setConnection('Байланыс жоқ'));
     socket.on('chat:history', (history: Message[]) => setMessages(history));
     socket.on('chat:message', (message: Message) => setMessages(prev => [...prev, message].slice(-100)));
-    socket.on('room:players', ({ count }: { count: number }) => setPlayers(count));
+    socket.on('room:players', ({ count, players: members = [], teamChoices: choices = {} }: { count: number; players?: { id: string; name: string }[]; teamChoices?: Record<string, string> }) => { setPlayers(count); setRoomMembers(members); setTeamChoices(choices); });
     socket.on('game:state', (state: GameState) => {
       setGame(state); setSelected([]); setGameError('');
       if (state.status === 'finished') { refreshProfile(token); refreshStats(); }
@@ -256,17 +264,22 @@ export default function App() {
     {!joined ? <section className="join-card"><div className="eyebrow">ОЙЫНҒА ҚОСЫЛУ</div><h1>Время играть<br/><em>в BURA.</em></h1><p>Создай комнату или присоединись к друзьям. Играйте компанией до четырёх человек и общайтесь в общем чате.</p><label>КОД КОМНАТЫ<input value={room} onChange={e => setRoom(e.target.value.toUpperCase())} maxLength={24}/></label><button className="primary wide" onClick={joinRoom}>КОМНАТАҒА КІРУ <span>→</span></button><small className="hint">Бірдей бөлме коды — ортақ үстел мен чат.</small></section> :
     <><section className="game-head"><div><div className="eyebrow">ИГРОВАЯ КОМНАТА</div><h1>{room}</h1><p><span className="online-text">● {players} в комнате</span> · До 4 игроков</p></div><button className="outline" onClick={invite}>Пригласить ↗</button></section>
     <section className="table-area">
-      {!game || game.status === 'paused' ? <div className="start-panel"><div className="table-logo">BURA</div><p>{players < 2 ? 'Ожидаем игроков…' : '2–4 ойыншы бөлмеде. Ойынды бастауға болады!'}</p><label className="stake-label">БІР ҰПАЙ ҚҰНЫ<select value={stake} onChange={e => setStake(Number(e.target.value))}>{TIERS.map(value => <option key={value} value={value}>{value} фишка</option>)}</select></label><button className="primary" disabled={players < 2 || players > 4} onClick={() => { setGameError(''); socketRef.current?.emit('game:start', { stake }); }}>НАЧАТЬ ИГРУ</button></div> :
+      {!game || game.status === 'paused' ? <div className="start-panel"><div className="table-logo">BURA</div><p>{players < 2 ? 'Ожидаем игроков…' : '2–4 ойыншы бөлмеде. Ойынды бастауға болады!'}</p><label className="stake-label">ОЙЫН РЕЖИМІ<select value={gameMode} onChange={e => setGameMode(e.target.value as 'solo' | 'teams')}><option value="solo">Жеке ойын (2–4 адам)</option><option value="teams">2×2 командалық ойын</option></select></label>
+        {gameMode === 'teams' && <div className="team-lobby"><b>КОМАНДАЛАС ТАҢДАУ</b><small>4 ойыншы жиналған соң әркім өз серіктесін таңдайды. Командаластар бір-бірін өзара таңдауы керек.</small>
+          {roomMembers.filter(member => member.id !== socketRef.current?.id).map(member => <label key={member.id} className="team-choice"><span>{member.name}</span><button type="button" className={teamChoices[user ? Object.keys(teamChoices).find(id => roomMembers.some(m => m.id === id && m.name === user.nickname)) || '' : ''] === member.id ? 'primary' : 'outline'} onClick={() => { setPartnerChoice(member.id); socketRef.current?.emit('team:choose', { partnerId: member.id }); }}>{teamChoices[member.id] === (roomMembers.find(m => m.name === user?.nickname)?.id || '') ? 'СІЗДІ ТАҢДАДЫ' : (teamChoices[roomMembers.find(m => m.name === user?.nickname)?.id || ''] === member.id ? 'ТАҢДАЛДЫ ✓' : 'ТАҢДАУ')}</button></label>)}
+          {roomMembers.length < 4 && <small>Қазір {roomMembers.length}/4 ойыншы. Тағы ойыншы күтіңіз.</small>}
+        </div>}
+        <label className="stake-label">БІР ҰПАЙ ҚҰНЫ<select value={stake} onChange={e => setStake(Number(e.target.value))}>{TIERS.map(value => <option key={value} value={value}>{value} фишка</option>)}</select></label><button className="primary" disabled={players < 2 || players > 4 || (gameMode === 'teams' && players !== 4)} onClick={() => { setGameError(''); socketRef.current?.emit('game:start', { stake, mode: gameMode }); }}>НАЧАТЬ ИГРУ</button></div> :
       <>
-        <div className="game-meta"><span>КОЛОДА <b>{game.deckCount}</b></span><span>КОЗЫРЬ <b className="trump">{game.trumpCard.rank}{game.trump}</b></span><span>ҰПАЙ <b>{game.stake} фишка</b></span></div>
+        <div className="game-meta"><span>{game.mode === 'teams' ? 'КОМАНДЫ 2×2' : 'ЖЕКЕ ОЙЫН'}</span><span>КОЛОДА <b>{game.deckCount}</b></span><span>КОЗЫРЬ <b className="trump">{game.trumpCard.rank}{game.trump}</b></span><span>ҰПАЙ <b>{game.stake} фишка</b></span></div>
         <div className="opponent-list">{opponents.map(opponent => <div className="opponent" key={opponent.id}><div className="avatar">{opponent.name.slice(0,1).toUpperCase()}</div><div><b>{opponent.name}</b><small>{opponent.cardsCount} карт · {opponent.score} очков</small></div><span className="opponent-count">▰ {opponent.cardsCount}</span></div>)}</div>
         <div className="felt"><div className="table-logo">BURA</div><div className="table-sub">{game.myTurn ? 'ВАШ ХОД' : 'ХОД: ' + game.turnName}</div>
           <div className="played">{game.pendingCards.length ? game.pendingCards.map(card => <div className={'table-card ' + ('♥♦'.includes(card.suit) ? 'red' : '')} key={card.id}><b>{card.rank}</b>{card.suit}</div>) : <div className="empty-card">?</div>}</div>
           {game.pendingCount > 0 && <div className="table-sub">{game.pendingPlayerName} уже выложил(а) {game.pendingCount} карт.</div>}
-          <div className="score">СЧЁТ <b>{game.players.map(p => p.score).join(' : ')}</b></div>
+          <div className="score">{game.mode === 'teams' ? <>КОМАНДА ЕСЕБІ <b>{game.teams.map(team => team.score).join(' : ')}</b></> : <>СЧЁТ <b>{game.players.map(p => p.score).join(' : ')}</b></>}</div>
         </div>
         {game.lastResult && <div className="round-result">Последний ход: <b>{game.lastResult.winnerName}</b> забирает {game.lastResult.points} очков.</div>}
-        {game.status === 'finished' && <><div className="finish-banner">ИГРА ОКОНЧЕНА · {game.players.find(p => p.id === game.winner)?.name || 'Победитель'} победил(а)!</div><button className="primary play-button" onClick={() => { setGame(null); socketRef.current?.emit('game:start', { stake }); }}>НОВАЯ ИГРА</button></>}
+        {game.status === 'finished' && <><div className="finish-banner">ИГРА ОКОНЧЕНА · {game.mode === 'teams' ? 'Команда ' + (Number(game.winningTeam) + 1) : (game.players.find(p => p.id === game.winner)?.name || 'Победитель')} победил(а)!</div><button className="primary play-button" onClick={() => { setGame(null); socketRef.current?.emit('game:start', { stake, mode: gameMode }); }}>НОВАЯ ИГРА</button></>}
         <div className="hand-title">ВАШИ КАРТЫ <span>{game.hand.length} карт</span></div>
         <div className="hand">{game.hand.map(card => <button key={card.id} disabled={!game.myTurn || game.status !== 'playing'} onClick={() => toggleCard(card)} className={'playing-card ' + ('♥♦'.includes(card.suit) ? 'red' : '') + (selected.includes(card.id) ? ' chosen' : '')}><b>{card.rank}</b><span>{card.suit}</span><small>{card.rank}<br/>{card.suit}</small></button>)}</div>
         <button className="primary play-button" onClick={playCards} disabled={!game.myTurn || game.status !== 'playing' || selected.length === 0 || (game.pendingCount > 0 && selected.length !== game.pendingCount)}>{game.pendingCount ? 'ОТВЕТИТЬ КАРТАМИ' : 'СЫГРАТЬ КАРТЫ'}</button>
