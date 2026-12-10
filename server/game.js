@@ -13,20 +13,12 @@ const shuffle = (items) => {
 };
 
 export function createGame(players, stake = 20) {
-  const deck = shuffle(SUITS.flatMap(suit => RANKS.map(rank => ({
-    id: suit + rank, suit, rank, points: POINTS[rank]
-  }))));
+  if (!Array.isArray(players) || players.length < 2 || players.length > 4) throw new Error('Ойынға 2–4 ойыншы қатыса алады.');
+  const deck = shuffle(SUITS.flatMap(suit => RANKS.map(rank => ({ id: suit + rank, suit, rank, points: POINTS[rank] }))));
   const hands = {};
   players.forEach(player => { hands[player.id] = deck.splice(0, 5); });
   const trumpCard = deck[0];
-  return {
-    status: 'playing',
-    stake,
-    accounted: false,
-    players: players.map(player => ({ id: player.id, name: player.name, accountId: player.accountId, score: 0 })),
-    hands, deck, trump: trumpCard.suit, trumpCard,
-    turn: players[0].id, pending: null, lastResult: null, winner: null
-  };
+  return { status: 'playing', stake, accounted: false, players: players.map(player => ({ id: player.id, name: player.name, accountId: player.accountId, score: 0 })), hands, deck, trump: trumpCard.suit, trumpCard, turn: players[0].id, pending: [], lastResult: null, winner: null };
 }
 
 function cardPower(card, leadSuit, trump) {
@@ -35,21 +27,33 @@ function cardPower(card, leadSuit, trump) {
   return STRENGTH[card.rank];
 }
 
-function resolveRound(game, first, second) {
-  const leadSuit = first.cards[0].suit;
-  const firstBest = Math.max(...first.cards.map(card => cardPower(card, leadSuit, game.trump)));
-  const secondBest = Math.max(...second.cards.map(card => cardPower(card, leadSuit, game.trump)));
-  const winnerId = secondBest > firstBest ? second.playerId : first.playerId;
-  const points = [...first.cards, ...second.cards].reduce((sum, card) => sum + card.points, 0);
-  game.players.find(player => player.id === winnerId).score += points;
-  const loserId = winnerId === first.playerId ? second.playerId : first.playerId;
-  for (const playerId of [winnerId, loserId]) {
-    while (game.hands[playerId].length < 5 && game.deck.length) game.hands[playerId].push(game.deck.shift());
+function nextPlayer(game, playerId) {
+  const index = game.players.findIndex(player => player.id === playerId);
+  for (let step = 1; step <= game.players.length; step++) {
+    const candidate = game.players[(index + step) % game.players.length];
+    if (!game.pending.some(play => play.playerId === candidate.id)) return candidate.id;
   }
-  game.lastResult = { winnerId, winnerName: game.players.find(p => p.id === winnerId).name, points, cards: [...first.cards, ...second.cards] };
-  game.pending = null;
+  return null;
+}
+
+function resolveRound(game) {
+  const leadSuit = game.pending[0].cards[0].suit;
+  let winningPlay = game.pending[0];
+  let winningPower = Math.max(...winningPlay.cards.map(card => cardPower(card, leadSuit, game.trump)));
+  for (const play of game.pending.slice(1)) {
+    const power = Math.max(...play.cards.map(card => cardPower(card, leadSuit, game.trump)));
+    if (power > winningPower) { winningPlay = play; winningPower = power; }
+  }
+  const winnerId = winningPlay.playerId;
+  const points = game.pending.reduce((sum, play) => sum + play.cards.reduce((cardSum, card) => cardSum + card.points, 0), 0);
+  const winner = game.players.find(player => player.id === winnerId);
+  winner.score += points;
+  const allCards = game.pending.flatMap(play => play.cards);
+  for (const player of game.players) while (game.hands[player.id].length < 5 && game.deck.length) game.hands[player.id].push(game.deck.shift());
+  game.lastResult = { winnerId, winnerName: winner.name, points, cards: allCards, plays: game.pending.map(play => ({ playerId: play.playerId, playerName: game.players.find(player => player.id === play.playerId)?.name || 'Ойыншы', cards: play.cards })) };
+  game.pending = [];
   game.turn = winnerId;
-  if (game.deck.length === 0 && game.players.some(player => game.hands[player.id].length === 0)) {
+  if (game.deck.length === 0 && game.players.every(player => game.hands[player.id].length === 0)) {
     game.status = 'finished';
     game.winner = [...game.players].sort((a, b) => b.score - a.score)[0].id;
   }
@@ -63,40 +67,30 @@ export function playCards(game, playerId, cardIds) {
   const hand = game.hands[playerId] || [];
   const cards = cardIds.map(id => hand.find(card => card.id === id));
   if (cards.some(card => !card)) throw new Error('Выбрана неверная карта');
-  // First player leads one suit; responder may mix suits, including trump cards.
-  if (!game.pending && !cards.every(card => card.suit === cards[0].suit)) {
-    throw new Error('Первым ходом можно сбрасывать карты только одной масти');
-  }
-  if (game.pending && game.pending.cards.length !== cards.length) {
-    throw new Error('Нужно ответить таким же количеством карт');
-  }
-  if (!game.pending) {
-    const opponent = game.players.find(player => player.id !== playerId);
-    if (opponent && cards.length > (game.hands[opponent.id]?.length || 0)) {
-      throw new Error('У соперника недостаточно карт для ответа');
-    }
-  }
+  if (game.pending.length === 0 && !cards.every(card => card.suit === cards[0].suit)) throw new Error('Первым ходом можно сбрасывать карты только одной масти');
+  if (game.pending.length > 0 && game.pending[0].cards.length !== cards.length) throw new Error('Нужно выложить такое же количество карт');
   game.hands[playerId] = hand.filter(card => !cardIds.includes(card.id));
-  if (!game.pending) {
-    game.pending = { playerId, cards };
-    game.turn = game.players.find(player => player.id !== playerId).id;
-    return;
-  }
-  resolveRound(game, game.pending, { playerId, cards });
+  game.pending.push({ playerId, cards });
+  if (game.pending.length === game.players.length) { resolveRound(game); return; }
+  game.turn = nextPlayer(game, playerId);
 }
 
 export function publicGameState(game, viewerId) {
   if (!game) return null;
-  const opponent = game.players.find(player => player.id !== viewerId);
+  const currentTurn = game.players.find(player => player.id === game.turn);
+  const opponents = game.players.filter(player => player.id !== viewerId);
   return {
-    status: game.status, viewerId, stake: game.stake, players: game.players.map(({ id, name, score }) => ({ id, name, score })),
+    status: game.status, viewerId, stake: game.stake,
+    players: game.players.map(({ id, name, score }) => ({ id, name, score, cardsCount: game.hands[id].length })),
+    opponents: opponents.map(player => ({ id: player.id, name: player.name, score: player.score, cardsCount: game.hands[player.id].length })),
     hand: game.hands[viewerId] || [],
-    opponentCards: opponent ? game.hands[opponent.id].length : 0,
+    opponentCards: opponents.reduce((sum, player) => sum + game.hands[player.id].length, 0),
     deckCount: game.deck.length, trump: game.trump, trumpCard: game.trumpCard,
-    turn: game.turn, myTurn: game.turn === viewerId,
-    pendingCount: game.pending?.cards.length || 0,
-    pendingCards: game.pending?.cards || [],
-    pendingPlayerName: game.pending ? game.players.find(player => player.id === game.pending.playerId)?.name || 'Игрок' : '',
+    turn: game.turn, turnName: currentTurn?.name || '', myTurn: game.turn === viewerId,
+    pendingCount: game.pending[0]?.cards.length || 0,
+    pendingCards: game.pending.flatMap(play => play.cards),
+    pendingPlayerName: game.pending.map(play => game.players.find(player => player.id === play.playerId)?.name || 'Ойыншы').join(', '),
+    pendingPlays: game.pending.map(play => ({ playerId: play.playerId, playerName: game.players.find(player => player.id === play.playerId)?.name || 'Ойыншы', cards: play.cards })),
     lastResult: game.lastResult, winner: game.winner
   };
 }
