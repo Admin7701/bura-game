@@ -442,7 +442,9 @@ io.on('connection', (socket) => {
   socket.on('disconnect', () => {
     const roomId = socket.data.roomId;
     if (roomId) {
-      const choices = roomTeamChoices.get(roomId);\n      if (choices) { choices.delete(socket.id); if (!choices.size) roomTeamChoices.delete(roomId); }\n      sendRoomPlayers(roomId);
+      const choices = roomTeamChoices.get(roomId);
+      if (choices) { choices.delete(socket.id); if (!choices.size) roomTeamChoices.delete(roomId); }
+      sendRoomPlayers(roomId);
       const game = roomGames.get(roomId);
       if (game && game.status === 'playing') {
         game.status = 'paused';
