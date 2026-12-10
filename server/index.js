@@ -18,6 +18,21 @@ const pool = new Pool({
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined
 });
 
+// Allow the separately hosted web client to call the API from a browser.
+app.use((req, res, next) => {
+  const origin = req.headers.origin;
+  const configuredOrigins = (process.env.CLIENT_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
+  if (!configuredOrigins.length || !origin || configuredOrigins.includes(origin)) {
+    res.setHeader('Access-Control-Allow-Origin', configuredOrigins.length ? (origin || configuredOrigins[0]) : '*');
+  }
+  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Max-Age', '86400');
+  if (req.method === 'OPTIONS') return res.sendStatus(204);
+  next();
+});
+
 app.use(express.json({ limit: '32kb' }));
 app.get('/health', (_req, res) => res.json({ ok: true, app: 'bura_game_app' }));
 
