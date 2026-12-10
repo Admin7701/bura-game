@@ -19,6 +19,9 @@ type GameState = {
   players: { id: string; name: string; score: number }[];
   hand: Card[];
   opponentCards: number;
+  opponents: { id: string; name: string; score: number; cardsCount: number }[];
+  turnName: string;
+  pendingPlays: { playerId: string; playerName: string; cards: Card[] }[];
   deckCount: number;
   trump: string;
   trumpCard: Card;
@@ -212,7 +215,7 @@ export default function App() {
     </main>;
   }
 
-  const opponent = game?.players.find(player => player.id !== game.viewerId);
+  const opponents = game?.opponents || [];
 
   return <main className="app-shell">
     <header className="topbar"><div className="brand"><span className="brand-mark">B</span><div><b>BURA</b><small>КАРТОЧНАЯ ИГРА</small></div></div><div className="status"><i className={connection === 'Онлайн' ? 'dot online' : 'dot'} />{connection}</div></header>
@@ -250,14 +253,14 @@ export default function App() {
         {adminError && <p className={adminError.includes('жаңартылды') ? 'success-note' : 'game-error'}>{adminError}</p>}
       </div>}
     </section>
-    {!joined ? <section className="join-card"><div className="eyebrow">ОЙЫНҒА ҚОСЫЛУ</div><h1>Время играть<br/><em>в BURA.</em></h1><p>Создай комнату или присоединись к друзьям. Играйте вдвоём и общайтесь в общем чате.</p><label>КОД КОМНАТЫ<input value={room} onChange={e => setRoom(e.target.value.toUpperCase())} maxLength={24}/></label><button className="primary wide" onClick={joinRoom}>КОМНАТАҒА КІРУ <span>→</span></button><small className="hint">Бірдей бөлме коды — ортақ үстел мен чат.</small></section> :
-    <><section className="game-head"><div><div className="eyebrow">ИГРОВАЯ КОМНАТА</div><h1>{room}</h1><p><span className="online-text">● {players} в комнате</span> · Игра для двух игроков</p></div><button className="outline" onClick={invite}>Пригласить ↗</button></section>
+    {!joined ? <section className="join-card"><div className="eyebrow">ОЙЫНҒА ҚОСЫЛУ</div><h1>Время играть<br/><em>в BURA.</em></h1><p>Создай комнату или присоединись к друзьям. Играйте компанией до четырёх человек и общайтесь в общем чате.</p><label>КОД КОМНАТЫ<input value={room} onChange={e => setRoom(e.target.value.toUpperCase())} maxLength={24}/></label><button className="primary wide" onClick={joinRoom}>КОМНАТАҒА КІРУ <span>→</span></button><small className="hint">Бірдей бөлме коды — ортақ үстел мен чат.</small></section> :
+    <><section className="game-head"><div><div className="eyebrow">ИГРОВАЯ КОМНАТА</div><h1>{room}</h1><p><span className="online-text">● {players} в комнате</span> · До 4 игроков</p></div><button className="outline" onClick={invite}>Пригласить ↗</button></section>
     <section className="table-area">
-      {!game || game.status === 'paused' ? <div className="start-panel"><div className="table-logo">BURA</div><p>{players < 2 ? 'Ожидаем второго игрока…' : 'Екі ойыншы да бөлмеде. Ойынды бастауға болады!'}</p><label className="stake-label">БІР ҰПАЙ ҚҰНЫ<select value={stake} onChange={e => setStake(Number(e.target.value))}>{TIERS.map(value => <option key={value} value={value}>{value} фишка</option>)}</select></label><button className="primary" disabled={players !== 2} onClick={() => { setGameError(''); socketRef.current?.emit('game:start', { stake }); }}>НАЧАТЬ ИГРУ</button></div> :
+      {!game || game.status === 'paused' ? <div className="start-panel"><div className="table-logo">BURA</div><p>{players < 2 ? 'Ожидаем игроков…' : '2–4 ойыншы бөлмеде. Ойынды бастауға болады!'}</p><label className="stake-label">БІР ҰПАЙ ҚҰНЫ<select value={stake} onChange={e => setStake(Number(e.target.value))}>{TIERS.map(value => <option key={value} value={value}>{value} фишка</option>)}</select></label><button className="primary" disabled={players < 2 || players > 4} onClick={() => { setGameError(''); socketRef.current?.emit('game:start', { stake }); }}>НАЧАТЬ ИГРУ</button></div> :
       <>
         <div className="game-meta"><span>КОЛОДА <b>{game.deckCount}</b></span><span>КОЗЫРЬ <b className="trump">{game.trumpCard.rank}{game.trump}</b></span><span>ҰПАЙ <b>{game.stake} фишка</b></span></div>
-        <div className="opponent"><div className="avatar">{(opponent?.name || 'И').slice(0,1).toUpperCase()}</div><div><b>{opponent?.name || 'Соперник'}</b><small>{game.opponentCards} карт · {opponent?.score || 0} очков</small></div><span className="opponent-count">▰ {game.opponentCards}</span></div>
-        <div className="felt"><div className="table-logo">BURA</div><div className="table-sub">{game.myTurn ? 'ВАШ ХОД' : 'ХОД СОПЕРНИКА'}</div>
+        <div className="opponent-list">{opponents.map(opponent => <div className="opponent" key={opponent.id}><div className="avatar">{opponent.name.slice(0,1).toUpperCase()}</div><div><b>{opponent.name}</b><small>{opponent.cardsCount} карт · {opponent.score} очков</small></div><span className="opponent-count">▰ {opponent.cardsCount}</span></div>)}</div>
+        <div className="felt"><div className="table-logo">BURA</div><div className="table-sub">{game.myTurn ? 'ВАШ ХОД' : 'ХОД: ' + game.turnName}</div>
           <div className="played">{game.pendingCards.length ? game.pendingCards.map(card => <div className={'table-card ' + ('♥♦'.includes(card.suit) ? 'red' : '')} key={card.id}><b>{card.rank}</b>{card.suit}</div>) : <div className="empty-card">?</div>}</div>
           {game.pendingCount > 0 && <div className="table-sub">{game.pendingPlayerName} уже выложил(а) {game.pendingCount} карт.</div>}
           <div className="score">СЧЁТ <b>{game.players.map(p => p.score).join(' : ')}</b></div>
@@ -267,7 +270,7 @@ export default function App() {
         <div className="hand-title">ВАШИ КАРТЫ <span>{game.hand.length} карт</span></div>
         <div className="hand">{game.hand.map(card => <button key={card.id} disabled={!game.myTurn || game.status !== 'playing'} onClick={() => toggleCard(card)} className={'playing-card ' + ('♥♦'.includes(card.suit) ? 'red' : '') + (selected.includes(card.id) ? ' chosen' : '')}><b>{card.rank}</b><span>{card.suit}</span><small>{card.rank}<br/>{card.suit}</small></button>)}</div>
         <button className="primary play-button" onClick={playCards} disabled={!game.myTurn || game.status !== 'playing' || selected.length === 0 || (game.pendingCount > 0 && selected.length !== game.pendingCount)}>{game.pendingCount ? 'ОТВЕТИТЬ КАРТАМИ' : 'СЫГРАТЬ КАРТЫ'}</button>
-        <p className="demo-note">{game.pendingCount ? 'Жауапта дәл сондай санды картаны таңдаңыз. Козырь мен басқа мастьтарды араластыруға болады.' : 'Бірінші жүрісте бір мастьтағы карталарды таңдаңыз.'} После каждого раунда карты добираются до пяти.</p>
+        <p className="demo-note">{game.pendingCount ? 'Жауапта дәл сондай санды картаны таңдаңыз. Козырь мен басқа мастьтарды араластыруға болады.' : 'Бірінші жүрісте бір мастьтағы карталарды таңдаңыз.'} После каждого раунда все игроки добирают карты до пяти.</p>
       </>}
       {gameError && <p className="game-error">{gameError}</p>}
     </section>
