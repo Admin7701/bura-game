@@ -18,14 +18,9 @@ const pool = new Pool({
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : undefined
 });
 
-// Allow the separately hosted web client to call the API from a browser.
+// The API is public and does not use cookie credentials; allow the hosted client origin.
 app.use((req, res, next) => {
-  const origin = req.headers.origin;
-  const configuredOrigins = (process.env.CLIENT_ORIGIN || '').split(',').map(value => value.trim()).filter(Boolean);
-  if (!configuredOrigins.length || !origin || configuredOrigins.includes(origin)) {
-    res.setHeader('Access-Control-Allow-Origin', configuredOrigins.length ? (origin || configuredOrigins[0]) : '*');
-  }
-  res.setHeader('Vary', 'Origin');
+  res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Max-Age', '86400');
