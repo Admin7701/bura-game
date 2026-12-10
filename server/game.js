@@ -12,13 +12,17 @@ const shuffle = (items) => {
   return deck;
 };
 
-export function createGame(players, stake = 20) {
+export function createGame(players, stake = 20, mode = 'solo', teams = []) {
   if (!Array.isArray(players) || players.length < 2 || players.length > 4) throw new Error('Ойынға 2–4 ойыншы қатыса алады.');
+  if (!['solo', 'teams'].includes(mode)) throw new Error('Ойын режимін таңдаңыз.');
+  if (mode === 'teams' && (players.length !== 4 || !Array.isArray(teams) || teams.length !== 2 || teams.some(team => !Array.isArray(team) || team.length !== 2))) throw new Error('Командалық ойынға 4 ойыншы және 2 команда керек.');
+  const teamByPlayer = {};
+  if (mode === 'teams') teams.forEach((team, index) => team.forEach(id => { if (teamByPlayer[id] !== undefined) throw new Error('Команда құрамы қате.'); teamByPlayer[id] = index; }));
   const deck = shuffle(SUITS.flatMap(suit => RANKS.map(rank => ({ id: suit + rank, suit, rank, points: POINTS[rank] }))));
   const hands = {};
   players.forEach(player => { hands[player.id] = deck.splice(0, 5); });
   const trumpCard = deck[0];
-  return { status: 'playing', stake, accounted: false, players: players.map(player => ({ id: player.id, name: player.name, accountId: player.accountId, score: 0 })), hands, deck, trump: trumpCard.suit, trumpCard, turn: players[0].id, pending: [], lastResult: null, winner: null };
+  return { status: 'playing', stake, mode, teams: mode === 'teams' ? teams.map((ids, index) => ({ id: index, playerIds: [...ids] })) : [], teamByPlayer, teamScores: [0, 0], winningTeam: null, accounted: false, players: players.map(player => ({ id: player.id, name: player.name, accountId: player.accountId, score: 0 })), hands, deck, trump: trumpCard.suit, trumpCard, turn: players[0].id, pending: [], lastResult: null, winner: null };
 }
 
 function cardPower(card, leadSuit, trump) {
@@ -48,6 +52,7 @@ function resolveRound(game) {
   const points = game.pending.reduce((sum, play) => sum + play.cards.reduce((cardSum, card) => cardSum + card.points, 0), 0);
   const winner = game.players.find(player => player.id === winnerId);
   winner.score += points;
+  if (game.mode === 'teams') game.teamScores[game.teamByPlayer[winnerId]] += points;
   const allCards = game.pending.flatMap(play => play.cards);
   for (const player of game.players) while (game.hands[player.id].length < 5 && game.deck.length) game.hands[player.id].push(game.deck.shift());
   game.lastResult = { winnerId, winnerName: winner.name, points, cards: allCards, plays: game.pending.map(play => ({ playerId: play.playerId, playerName: game.players.find(player => player.id === play.playerId)?.name || 'Ойыншы', cards: play.cards })) };
@@ -55,7 +60,12 @@ function resolveRound(game) {
   game.turn = winnerId;
   if (game.deck.length === 0 && game.players.every(player => game.hands[player.id].length === 0)) {
     game.status = 'finished';
-    game.winner = [...game.players].sort((a, b) => b.score - a.score)[0].id;
+    if (game.mode === 'teams') {
+      game.winningTeam = game.teamScores[0] >= game.teamScores[1] ? 0 : 1;
+      game.winner = game.players.find(player => game.teamByPlayer[player.id] === game.winningTeam).id;
+    } else {
+      game.winner = [...game.players].sort((a, b) => b.score - a.score)[0].id;
+    }
   }
 }
 
@@ -80,7 +90,9 @@ export function publicGameState(game, viewerId) {
   const currentTurn = game.players.find(player => player.id === game.turn);
   const opponents = game.players.filter(player => player.id !== viewerId);
   return {
-    status: game.status, viewerId, stake: game.stake,
+    status: game.status, viewerId, stake: game.stake, mode: game.mode,
+    teams: game.teams.map(team => ({ id: team.id, players: team.playerIds.map(id => game.players.find(player => player.id === id)?.name || 'Ойыншы'), score: game.teamScores[team.id] })),
+    myTeam: game.mode === 'teams' ? game.teamByPlayer[viewerId] : null, winningTeam: game.winningTeam,
     players: game.players.map(({ id, name, score }) => ({ id, name, score, cardsCount: game.hands[id].length })),
     opponents: opponents.map(player => ({ id: player.id, name: player.name, score: player.score, cardsCount: game.hands[player.id].length })),
     hand: game.hands[viewerId] || [],
